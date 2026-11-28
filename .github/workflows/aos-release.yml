@@ -1,0 +1,106 @@
+# Lives on the fork's default branch (husamrahman/t3code, `main`), where GitHub reads dispatchable workflows. Agent OS's
+# T3 fork sync (`host/t3-fork/`) dispatches it for one pushed `aos/v<version>` head. It runs the fork's own checks over
+# the patch set, builds the Linux x64 runtime archive the way upstream's release does, smoke-tests it and publishes it
+# as the fork's `v<version>` release, the layout `t3 update` reads when `T3CODE_RELEASE_BASE_URL` names the fork.
+name: AOS release
+run-name: aos ${{ inputs.version }} ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Upstream release this head sits on, e.g. 0.1.13
+        required: true
+        type: string
+      sha:
+        description: The fork commit to build
+        required: true
+        type: string
+      base:
+        description: The upstream release commit the patch set was rebased onto
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aos-release-${{ inputs.version }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Check, build and publish ${{ inputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ inputs.version }}
+      SHA: ${{ inputs.sha }}
+      BASE: ${{ inputs.base }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - name: Checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags origin "$SHA" "$BASE"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      - name: Check the patch set
+        run: vp run check:changed "$BASE"
+
+      - name: Align package versions to the release version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Build the server and web client
+        run: vp run --filter t3 build
+
+      - name: Build the resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+
+      - name: Build the CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage the resource monitor for the archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$RUNNER_TEMP/cli-resource-monitor/linux-x64/"
+
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build the archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux --arch x64 --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test the archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-cli
+          sha256sum t3-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" --latest=false \
+            --title "T3 $VERSION with the Agent OS patch set" \
+            --notes "Upstream v$VERSION plus the fork's patch set at $SHA, built by aos-release.yml." \
+            t3-*.tar.gz SHA256SUMS
