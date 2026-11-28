@@ -60,6 +60,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
+import { reportSettlementFixture } from "./testkit/settlementFixtures.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 
 const layerPlatformTest = Layer.merge(
@@ -1991,13 +1992,14 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         ],
       });
 
-      const settled = yield* orchestrator.dispatch({
+      yield* orchestrator.dispatch({
         type: "thread.settle",
         commandId: CommandId.make("sibling-settle-settle"),
         threadId,
       });
+      const reported = yield* reportSettlementFixture(orchestrator, threadId);
       assert.deepEqual(
-        settled.storedEvents.flatMap(({ event }) =>
+        reported.storedEvents.flatMap(({ event }) =>
           event.type === "run.updated" && event.payload.id === wake.id
             ? [event.payload.status]
             : [],
