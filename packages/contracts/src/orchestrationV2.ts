@@ -498,6 +498,24 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+const SettlementResource = Schema.Struct({
+  kind: Schema.Literals(["provider", "terminal", "preview", "process", "worktree"]),
+  id: Schema.String,
+});
+const SettlementBlocker = Schema.Struct({
+  reason: Schema.String,
+  remaining: Schema.Array(SettlementResource),
+});
+const SettlementCleanup = Schema.Struct({
+  intentId: CommandId,
+  attemptId: CommandId,
+  state: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("pending") }),
+    Schema.Struct({ type: Schema.Literal("blocked"), ...SettlementBlocker.fields }),
+    Schema.Struct({ type: Schema.Literal("complete") }),
+  ]),
+});
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -540,6 +558,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   settledAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  settlementCleanup: Schema.optional(Schema.NullOr(SettlementCleanup)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2478,6 +2497,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   archivedAt: Schema.NullOr(Schema.DateTimeUtc),
   settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
   settledAt: Schema.NullOr(Schema.DateTimeUtc),
+  settlementCleanup: Schema.optional(Schema.NullOr(SettlementCleanup)),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3406,6 +3426,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     expectedLatestRunId: Schema.optional(RunId),
     settledAt: Schema.optional(Schema.DateTimeUtc),
+    acknowledgeCleanup: Schema.optional(Schema.Boolean),
+    retryCleanup: Schema.optional(Schema.Struct({ intentId: CommandId, attemptId: CommandId })),
   }),
   /** Rejects changes since snapshotAt or any explicit settled override to preserve user actions. */
   Schema.Struct({
@@ -3858,6 +3880,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     value: Schema.Json,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.settlement-cleanup.report"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    intentId: CommandId,
+    attemptId: CommandId,
+    settledAt: Schema.optional(Schema.DateTimeUtc),
+    blocker: Schema.NullOr(SettlementBlocker),
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({

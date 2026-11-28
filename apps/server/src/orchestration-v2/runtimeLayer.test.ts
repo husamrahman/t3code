@@ -2,6 +2,7 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import { reportSettlementFixture } from "./testkit/settlementFixtures.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -3070,6 +3071,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make("runtime-settle-question-command"),
         threadId: settled.threadId,
       });
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(settled.threadId)).runtimeRequests[0]?.status,
+        "pending",
+      );
+      yield* reportSettlementFixture(orchestrator, settled.threadId);
       const settledProjection = yield* orchestrator.getThreadProjection(settled.threadId);
       assert.equal(settledProjection.thread.settledOverride, "settled");
       assert.equal(settledProjection.runtimeRequests[0]?.status, "resolved");
@@ -3863,6 +3869,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         snapshotAt: preAutoProjection.thread.updatedAt,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       const autoSettledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(autoSettledProjection.thread.settledOverride, "settled");
       assert.isNull(autoSettledProjection.thread.activeOrderKey);
@@ -3888,6 +3895,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-lifecycle-settle"),
         threadId,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       const settledProjection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(settledProjection.thread.settledOverride, "settled");
       assert.isNotNull(settledProjection.thread.settledAt);
@@ -3912,6 +3920,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-lifecycle-resettle"),
         threadId,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       yield* orchestrator.dispatch({
         type: "thread.pin",
         commandId: CommandId.make("runtime-layer-lifecycle-pin-settled"),
@@ -4587,6 +4596,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make(`pr-watch-settle-${mode}`),
         threadId,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       const expected = before.pullRequests?.map(({ watch, ...link }) => ({
         ...link,
         endedWatch: watch,
@@ -4757,6 +4767,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* TestClock.adjust(Orchestrator.QUEUED_TURN_START_GRACE_MS);
       yield* autoSettle("pr-watch-held-wake-late");
+      yield* reportSettlementFixture(orchestrator, threadId);
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(after.thread.settledAt);
       assert.equal(after.runs.find((run) => run.id === wakeRun.id)?.status, "cancelled");
@@ -8070,6 +8081,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-active-settle-initial"),
         threadId,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -8210,9 +8222,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
       if (run === undefined) return yield* Effect.die(new Error("Run missing."));
 
-      const settled = yield* orchestrator
-        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.settled" })
-        .pipe(Stream.runHead, Effect.forkChild);
+      const pending = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "thread.metadata-updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "thread.metadata-updated" &&
+              event.payload.settlementCleanup?.state.type === "pending",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
       const result = yield* threadManagement.settleThread({
         threadId,
         commandId: CommandId.make("runtime-layer-settle-after-run-settle"),
@@ -8234,7 +8258,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           },
         ],
       });
-      yield* Fiber.join(settled);
+      yield* Fiber.join(pending);
+      yield* reportSettlementFixture(orchestrator, threadId);
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
@@ -8440,6 +8465,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       if (settles) {
         yield* settle;
+        yield* reportSettlementFixture(orchestrator, threadId);
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.thread.settledOverride, "settled");
         return;
@@ -8576,6 +8602,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         expectedLatestRunId: latestRun.id,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       const settled = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(settled.thread.settledAt);
       assert.isTrue(settled.runs.every((run) => run.status === "cancelled"));
@@ -13224,6 +13251,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
         commandId: CommandId.make("runtime-layer-snoozed-thread-settle"),
         threadId,
       });
+      yield* reportSettlementFixture(orchestrator, threadId);
       yield* orchestrator.dispatch({
         type: "thread.snooze",
         commandId: CommandId.make("runtime-layer-snoozed-thread-snooze-after-wake"),
@@ -14164,6 +14192,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           commandId: CommandId.make("recovery:settle:settled"),
           threadId,
         });
+        yield* reportSettlementFixture(orchestrator, threadId);
         const error = yield* orchestrator
           .dispatch({
             type: "thread.metadata.update",

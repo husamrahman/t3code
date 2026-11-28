@@ -43,6 +43,7 @@ Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by defau
 - **Scratch folders**: Inactive and settled rules also apply to [no-project scratch folders](./thread-sidebar.md#start-without-a-project) (skipped if they contain a Git repo or enabled scheduled task). Because scratch files aren't in Git, deleted files cannot be recovered.
 - **Manual run**: Click **Delete now** to run rules immediately and inspect what was removed, kept, or orphaned (untracked folders are listed but never auto-deleted).
 - **Captures and logs**: Browser captures and rotated logs have separate machine-wide retention periods.
+- **Settlement gate**: Separate from these retention rules. On this fork, settling a thread first checks whether T3 can remove its disposable worktree and keeps staged, unstaged, untracked, and ignored files. If cleanup blocks, the thread stays open. You can keep working or open a terminal, then choose **Settle** again to retry the blocked attempt once the reported cause is fixed.
 
 ## Keep the default branch current
 

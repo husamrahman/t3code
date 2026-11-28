@@ -56,6 +56,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import { reportSettlementFixture } from "../orchestration-v2/testkit/settlementFixtures.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import {
@@ -900,6 +901,7 @@ it.live("settling the thread closes its open card, so it no longer reads as aski
         commandId: CommandId.make("command:settle:laptop"),
         threadId,
       });
+      yield* reportSettlementFixture(a.orchestrator, threadId);
       expect(yield* cardOf(a)).toMatchObject({ status: "cancelled", linkStatus: "cancelled" });
       expect((yield* a.orchestrator.getThreadShell(threadId))?.pendingRuntimeRequest).toBeNull();
     }),
