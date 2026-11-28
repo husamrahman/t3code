@@ -68,7 +68,7 @@ jobs:
           set -e
           [ "$status" -eq 0 ] && exit 0
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/check.log" > "$RUNNER_TEMP/plain.log"
-          if grep -E '^\s+FAIL  ' "$RUNNER_TEMP/plain.log" | grep -v 'test (' ; then
+          if grep -E '^  FAIL  [a-z]' "$RUNNER_TEMP/plain.log" | grep -v '^  FAIL  test (' ; then
             echo "A check other than the tests failed."; exit 1
           fi
           files=()
