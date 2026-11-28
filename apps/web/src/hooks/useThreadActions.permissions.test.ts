@@ -41,6 +41,7 @@ const state = vi.hoisted(() => ({
     };
     session: { status: "ready" | "stopped" } | null;
     latestTurn: null;
+    source: { settlementCleanup: null };
   }[],
   familyThreads: [] as {
     id: ThreadId;
@@ -280,6 +281,7 @@ beforeEach(() => {
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: target.threadId },
       session: null,
       latestTurn: null,
+      source: { settlementCleanup: null },
     },
   ];
   state.requests = [];

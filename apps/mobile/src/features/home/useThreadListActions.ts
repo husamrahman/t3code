@@ -172,6 +172,7 @@ function useThreadActionExecutor(
       }
       if (action === "unsettle") ThreadUndo.invalidate("settle", key);
       onStarted?.();
+      const cleanup = action === "settle" ? thread.source.settlementCleanup : null;
       const result = await withThreadDismissal(
         key,
         async () =>
@@ -196,7 +197,10 @@ function useThreadActionExecutor(
                       : deleteMutation
               )({
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id },
+                input: {
+                  threadId: thread.id,
+                  ...(cleanup?.state.type === "blocked" ? { settlementCleanup: cleanup } : {}),
+                },
               }),
         (result) => result._tag === "Success",
       );
