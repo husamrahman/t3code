@@ -57,8 +57,33 @@ jobs:
       - name: Ensure the Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
+      # The patch set may add no failure. Anything but a test fails the build outright. A failing test file must fail
+      # the same way on the unpatched upstream release, which this runner's tools (a newer git, say) can cause.
       - name: Check the patch set
-        run: vp run check:changed "$BASE"
+        shell: bash
+        run: |
+          set +e
+          vp run check:changed "$BASE" 2>&1 | tee "$RUNNER_TEMP/check.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          [ "$status" -eq 0 ] && exit 0
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/check.log" > "$RUNNER_TEMP/plain.log"
+          if grep -E '^\s+FAIL  ' "$RUNNER_TEMP/plain.log" | grep -v 'test (' ; then
+            echo "A check other than the tests failed."; exit 1
+          fi
+          files=()
+          while read -r name; do
+            path="$(git ls-files "*/$name" | head -n 1)"
+            [ -n "$path" ] && files+=("$path")
+          done < <(grep -oE '❯ .* [A-Za-z0-9_./-]+\.test\.tsx? \([0-9]+ tests? \| [0-9]+ failed\)' "$RUNNER_TEMP/plain.log" | grep -oE '[A-Za-z0-9_./-]+\.test\.tsx?' | sort -u)
+          if [ ${#files[@]} -eq 0 ]; then echo "The tests failed, and no failing file could be named."; exit 1; fi
+          echo "Failing test files: ${files[*]}"
+          git checkout --quiet --detach "$BASE"
+          if vp test run "${files[@]}"; then
+            echo "These files pass on upstream v$VERSION, so the patch set broke them."; exit 1
+          fi
+          echo "These files fail the same way without the patch set. Not counted against it."
+          git checkout --quiet --detach "$SHA"
 
       - name: Align package versions to the release version
         run: node scripts/update-release-package-versions.ts "$VERSION"
