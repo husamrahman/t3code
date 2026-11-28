@@ -50,10 +50,12 @@ jobs:
           git -c checkout.workers=0 checkout --detach "$SHA"
           test "$(git rev-parse HEAD)" = "$SHA"
 
+      # The whole workspace: the checks lint, typecheck and test every package the patch set can reach.
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      - name: Ensure the Electron runtime is installed
+        run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Check the patch set
         run: vp run check:changed "$BASE"
