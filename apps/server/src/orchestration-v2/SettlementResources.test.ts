@@ -62,15 +62,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const ignore = path.join(repo, ".gitignore");
         yield* fs.writeFileString(ignore, "*.env\n");
         yield* run(repo, ["add", ".gitignore"]);
-        yield* run(repo, [
-          "-c",
-          "user.name=Test",
-          "-c",
-          "user.email=test@example.invalid",
-          "commit",
-          "-m",
-          "Ignore local configuration",
-        ]);
+        const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"];
+        yield* run(repo, [...identity, "commit", "-m", "Ignore local configuration"]);
         yield* run(repo, ["worktree", "add", "-b", "topic", worktree, "main"]);
         yield* run(repo, ["config", "branch.topic.t3-merge-base", "main"]);
         yield* fs.writeFileString(ignored, "fixture data\n");
@@ -173,6 +166,21 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           );
           expect(yield* fs.exists(worktree)).toBe(true);
           selectedWorktree = worktree;
+          yield* run(worktree, [...identity, "commit", "--allow-empty", "-m", "Keep local work"]);
+          expect((yield* resources.cleanup(threadId).pipe(Effect.flip)).reason).toMatch(
+            /commits absent/,
+          );
+          // These names exceed the inspection's output limit, and "topic" sorts before them.
+          const head = (yield* run(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+          yield* git.execute({
+            operation: "settlement fixture",
+            cwd: repo,
+            args: ["update-ref", "--stdin"],
+            stdin: Array.from(
+              { length: 600 },
+              (_, index) => `create refs/heads/zz-merged/${"x".repeat(100)}-${index} ${head}\n`,
+            ).join(""),
+          });
           yield* resources.cleanup(threadId);
           expect(yield* fs.exists(worktree)).toBe(false);
           expect(yield* git.listWorktreePaths(repo)).not.toContain(worktree);

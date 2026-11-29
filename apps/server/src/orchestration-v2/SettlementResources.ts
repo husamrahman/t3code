@@ -178,8 +178,10 @@ export const layer = Layer.effect(
           "Git marks files assume-unchanged or skip-worktree. Clear these flags and inspect the files before retrying.",
         );
       }
+      // Two refs prove another one holds HEAD; listing all of them grows with the repository.
       const refs = yield* readGit([
         "for-each-ref",
+        "--count=2",
         "--contains=HEAD",
         "--format=%(refname)",
         "refs/heads",
