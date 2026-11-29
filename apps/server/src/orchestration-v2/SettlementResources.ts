@@ -165,11 +165,28 @@ export const layer = Layer.effect(
           return yield* Effect.fail("Git output exceeds the safety inspection limit.");
         return result.stdout;
       });
-      const head = yield* readGit(["symbolic-ref", "-q", "HEAD"]).pipe(
-        Effect.mapError(() => "Worktree HEAD is detached or unreadable."),
-      );
-      if (thread.branch === null || head.trim() !== `refs/heads/${thread.branch}`)
+      // Prints the branch's full ref name, or "HEAD" when detached.
+      const head = (yield* readGit(["rev-parse", "--symbolic-full-name", "HEAD"]).pipe(
+        Effect.mapError(() => "Worktree HEAD is unreadable."),
+      )).trim();
+      const ownRef = `refs/heads/${thread.branch}`;
+      if (thread.branch === null || (head !== "HEAD" && head !== ownRef))
         return yield* Effect.fail("Worktree branch differs from the thread's recorded branch.");
+      // This state, autostashes included, lives only in the worktree's Git directory, and status can be clean.
+      const gitDir = (yield* readGit(["rev-parse", "--absolute-git-dir"])).trim();
+      for (const state of [
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+        "MERGE_HEAD",
+        "MERGE_AUTOSTASH",
+        "BISECT_LOG",
+      ]) {
+        if (yield* fs.exists(path.join(gitDir, state)))
+          return yield* Effect.fail(
+            "Worktree has an unfinished Git operation. Finish or abort it before retrying.",
+          );
+      }
       if ((yield* git.readBranchBase(cwd, thread.branch)) === null)
         return yield* Effect.fail("Git has no T3 worktree creation metadata for this branch.");
       const tracked = yield* readGit(["ls-files", "-v", "-z"], 4 * 1024 * 1024);
@@ -191,10 +208,10 @@ export const layer = Layer.effect(
         !refs
           .trim()
           .split("\n")
-          .some((ref) => ref !== "" && ref !== head.trim())
+          .some((ref) => ref !== "" && ref !== ownRef)
       )
         return yield* Effect.fail(
-          "Worktree branch has commits absent from every other local branch and remote-tracking branch.",
+          "Worktree HEAD has commits absent from every other local branch and remote-tracking branch.",
         );
       const status = yield* readGit([
         "-c",

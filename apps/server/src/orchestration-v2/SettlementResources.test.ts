@@ -187,6 +187,33 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           expect((yield* run(repo, ["branch", "--list", "topic"])).stdout).toContain("topic");
           yield* resources.cleanup(threadId);
           expect(yield* fs.exists(repo)).toBe(true);
+
+          // A review leaves its worktree detached at the commit it checked out.
+          yield* run(repo, ["worktree", "add", "--detach", worktree, "main"]);
+          yield* run(worktree, [...identity, "commit", "--allow-empty", "-m", "Detached work"]);
+          expect((yield* resources.cleanup(threadId).pipe(Effect.flip)).reason).toMatch(
+            /commits absent/,
+          );
+          // Stopped before the first pick: HEAD is on main and status is clean.
+          yield* run(worktree, [
+            ...identity,
+            "-c",
+            "sequence.editor=sed -i 1ibreak",
+            "rebase",
+            "--interactive",
+            "--keep-empty",
+            "--force-rebase",
+            "HEAD~1",
+          ]);
+          expect((yield* resources.cleanup(threadId).pipe(Effect.flip)).reason).toMatch(
+            /unfinished Git operation/,
+          );
+          yield* run(worktree, ["rebase", "--abort"]);
+          expect(yield* fs.exists(worktree)).toBe(true);
+          yield* run(worktree, ["checkout", "--detach", "main"]);
+          yield* resources.cleanup(threadId);
+          expect(yield* fs.exists(worktree)).toBe(false);
+          expect(yield* git.listWorktreePaths(repo)).not.toContain(worktree);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(gitLayer));
     }).pipe(Effect.scoped, Effect.provide(platform)),
