@@ -15,6 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -1318,6 +1319,46 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         ),
       ),
     ),
+);
+
+effectIt.effect.each([
+  { psSeconds: 7, failure: null },
+  { psSeconds: 31, failure: "process-list-failed" },
+])(
+  "gives a $psSeconds second process list on a loaded host time before settlement",
+  ({ psSeconds, failure }) => {
+    // ProcessRunner owns the deadline, so the stand-in applies the one it was given.
+    const layer = layerProbeFailure((input) =>
+      Effect.sleep(Duration.seconds(psSeconds)).pipe(
+        Effect.as(processOutput("4242 1 4242\n")),
+        Effect.timeoutOrElse({
+          duration: input.timeout!,
+          orElse: () =>
+            Effect.fail(
+              new ProcessRunner.ProcessTimeoutError({
+                command: input.command,
+                argumentCount: input.args.length,
+                cwd: input.cwd,
+                timeoutMs: Duration.toMillis(input.timeout!),
+              }),
+            ),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      const stop = yield* scanner
+        .stopThreadProcesses(ThreadId.make("thread-loaded-host"))
+        .pipe(
+          Effect.match({ onFailure: (error) => error.reason, onSuccess: () => null }),
+          Effect.forkChild,
+        );
+      // The stop lists processes before and after it signals.
+      yield* TestClock.adjust(Duration.seconds(psSeconds));
+      yield* TestClock.adjust(Duration.seconds(psSeconds));
+      expect(yield* Fiber.join(stop)).toBe(failure);
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 effectIt.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(

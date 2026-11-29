@@ -330,12 +330,20 @@ export type PreviewStopLocalServerInput = typeof PreviewStopLocalServerInput.Typ
 export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopLocalServerError>()(
   "PreviewStopLocalServerError",
   {
-    reason: Schema.Literals(["not-found", "shared-group", "unsupported", "signal-failed"]),
+    reason: Schema.Literals([
+      "not-found",
+      "shared-group",
+      "unsupported",
+      "process-list-failed",
+      "signal-failed",
+    ]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message() {
     switch (this.reason) {
+      case "process-list-failed":
+        return "The system's process list couldn't be read.";
       case "not-found":
         return "This server is no longer running.";
       case "shared-group":

@@ -106,6 +106,8 @@ const WINDOWS_PROCESS_NAME_CONCURRENCY = 4;
 const WEB_PROBE_CONCURRENCY = 16;
 const NAVIGATION_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const PS_TIMEOUT_MS = 5_000;
+/** A stop fails without this list, and on a loaded host just spawning `ps` can take over 5s. */
+const PROCESS_TABLE_TIMEOUT_MS = 30_000;
 const PS_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const STOP_GRACE_MS = 3_000;
 const STOP_POLL_INTERVAL = Duration.millis(250);
@@ -1233,14 +1235,16 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     processRunner.run({
       command: "ps",
       args: ["-A", "-o", "pid=,ppid=,pgid="],
-      timeout: Duration.millis(PS_TIMEOUT_MS),
+      timeout: Duration.millis(PROCESS_TABLE_TIMEOUT_MS),
       maxOutputBytes: PS_MAX_OUTPUT_BYTES,
     }),
   ).pipe(
-    Effect.mapError((cause) => new PreviewStopLocalServerError({ reason: "signal-failed", cause })),
+    Effect.mapError(
+      (cause) => new PreviewStopLocalServerError({ reason: "process-list-failed", cause }),
+    ),
     Effect.filterOrFail(
       (result) => !exitedWithError(result),
-      () => new PreviewStopLocalServerError({ reason: "signal-failed" }),
+      () => new PreviewStopLocalServerError({ reason: "process-list-failed" }),
     ),
     Effect.map((result) => parseProcessTable(result.stdout)),
   );
